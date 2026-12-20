@@ -122,6 +122,15 @@
   const num = (n) => Number(n || 0).toLocaleString();
   const short = (n) => { n = Number(n || 0); return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? Math.round(n / 1e3) + "k" : n.toLocaleString(); };
   const secs = (s) => s ? (s >= 90 ? `${Math.round(s / 60)} min` : `${Number(s).toFixed(1)} s`) : "—";
+  // time left until YouTube resets the daily quota (midnight Pacific time), ticking every 30 s
+  function resetText(iso) {
+    if (!iso) return "resets daily";
+    const at = new Date(iso), left = Math.max(0, (at - Date.now()) / 1000);
+    const h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60);
+    const when = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return left < 60 ? "resets now" : `resets in ${h ? h + " h " : ""}${m} min (${when} your time)`;
+  }
+  setInterval(() => $$(".quota-reset").forEach((el) => (el.textContent = resetText(el.dataset.reset))), 30000);
   async function loadUsage() {
     const el = $("#jobs-usage");
     if (!el) return;
@@ -134,7 +143,7 @@
     setHTML(el, `<h3 class="sec">Quota utilization</h3>
       <div class="usage-cards">
         <div class="ucard"><span class="ulabel">YouTube API quota · today</span><b>${num(yt.used)} <small>/ ${num(yt.limit)} units</small></b>
-          ${bar(pct, level)}<span class="muted small">${num(yt.remaining)} left · ${num(yt.by_jobs)} by jobs${yt.outside_jobs ? `, ${num(yt.outside_jobs)} outside jobs` : ""} · resets at midnight Pacific time</span></div>
+          ${bar(pct, level)}<span class="muted small">${num(yt.remaining)} left · ${num(yt.by_jobs)} by jobs${yt.outside_jobs ? `, ${num(yt.outside_jobs)} outside jobs` : ""} · <span class="quota-reset" data-reset="${esc(yt.reset_at || "")}">${resetText(yt.reset_at)}</span></span></div>
         <div class="ucard"><span class="ulabel">AI tokens · last 24 h</span><b>${num(u.llm.last24h.tokens)}</b>
           <span class="muted small">${num(u.llm.last24h.llm_calls)} calls · ${secs(u.llm.last24h.llm_seconds)} of AI time · ${esc(u.llm.model)} (local, no cost)</span></div>
         <div class="ucard"><span class="ulabel">Last ${u.days} days</span><b>${short(u.period.tokens)} <small>tokens</small> · ${num(u.period.youtube_units)} <small>units</small></b>

@@ -8,6 +8,7 @@
 #   ./ytm.sh run <video_id> script|produce|upload
 #   ./ytm.sh tick                          advance the pipeline now
 #   ./ytm.sh fetch-models                  download the AI image + animation models (~32 GB, once)
+#   ./ytm.sh fetch-fonts                   download the typography fonts for the story animations (~1 MB)
 #   ./ytm.sh version                       show the installed version
 #   ./ytm.sh setup-voice [--enable]        install the expressive voice (Chatterbox, ~6 GB); --enable switches all channels to it
 #   ./ytm.sh setup-https [--lan|--tailscale|--renew|--remove]   HTTPS for the dashboard and n8n
@@ -46,7 +47,7 @@ case "$cmd" in
         exec bash "$YTM_ROOT/scripts/setup-voice.sh" "$@" ;;
     setup-https)
         exec bash "$YTM_ROOT/scripts/setup-https.sh" "$@" ;;
-    doctor|auth|research|run|tick|init-db|sync-channels|fetch-models|voice-sample)
+    doctor|auth|research|run|tick|init-db|sync-channels|fetch-models|fetch-fonts|voice-sample)
         exec "$YTM_PY" -m app.cli "$cmd" "$@" ;;
     gpu)
         exec watch -n 2 nvidia-smi ;;

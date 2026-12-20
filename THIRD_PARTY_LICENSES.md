@@ -34,6 +34,8 @@ uses AI images or animation (`youtube.disclose_ai_images`), which covers LTX-Vid
 | ffmpeg (Ubuntu package) | LGPL-2.1+ / GPL-2.0+ (Ubuntu build) | Called as a separate program | verify |
 | NVIDIA driver | Proprietary NVIDIA licence | Installed from Ubuntu | verify |
 | [Anton font](https://fonts.google.com/specimen/Anton) | SIL Open Font License 1.1 | Thumbnails and captions | verify |
+| Bebas Neue, Archivo Black, DM Serif Display, Space Mono, Russo One, Bungee ([Google Fonts](https://fonts.google.com)) | SIL Open Font License 1.1 | Story-beat typography (downloaded by `./ytm.sh fetch-fonts`, not in the repository) | verify |
+| [Permanent Marker](https://fonts.google.com/specimen/Permanent+Marker) | Apache License 2.0 | Story-beat typography | verify |
 | Liberation / DejaVu fonts (Ubuntu packages) | SIL OFL 1.1 / Bitstream Vera-style | Fallback fonts | verify |
 
 ## Python packages (`requirements*.txt`)

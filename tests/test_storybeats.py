@@ -162,6 +162,7 @@ def test_story_beats_render_with_libass(env):
 def test_long_video_gets_chapter_beats_from_the_script(env):
     from app import db
     from app.agents import captions
+    env.set(video__story__branding__end_card=False)            # the end card would take the last chapter's spot
     vid = scripted("long")
     produce_until(vid, "media")
     res = captions.run(vid)

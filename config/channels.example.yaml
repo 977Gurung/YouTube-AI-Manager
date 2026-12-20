@@ -24,6 +24,11 @@ channels:
     # visuals: [broll, ai]        # optional: source order for this channel (broll | stock | ai)
     # broll_dir: ./assets/broll/tech   # optional: this channel's own clip folder (searched first)
     visual_style: "clean modern tech photography, soft studio light, shallow depth of field"
+    # look: tech                       # colour grade: cinematic | tech | vibrant | warm | noir | clean | none
+    # people: some                     # people in the AI pictures: often | some | rare | never
+    # people_context: "Abu Dhabi and Dubai, Emirati and expat professionals"
+    # host_character: "a friendly tech presenter in his 30s, short beard, navy blazer"   # recurring host
+    # story: {theme: tech}             # text animation looks: auto | cinematic | tech | bold | editorial | classic
     # story: {types: [title, stat, quote, alert, chapter]}   # cinematic story beats (default on); story: false = off
     schedule:                   # local time (settings.app.timezone). "HH:MM" = daily, "Sat 16:00" = weekly
       short: ["11:00", "19:00"]

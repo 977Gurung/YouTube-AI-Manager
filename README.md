@@ -27,8 +27,10 @@ cloud services are YouTube itself and the trend sources it reads.
 - **Visuals** – your own clips first, then stock footage, then AI images (SDXL-Lightning)
 - **AI animation** – stills turned into moving clips with LTX-Video
 - **Captions** – animated word-by-word "pop" captions with key-word effects (Whisper timing)
-- **Story beats** – cinematic text animations that follow the story: trailer titles, counting numbers, quote cards,
-  security alerts and chapter titles, placed on the exact spoken words
+- **Story beats** – cinematic text animations that follow the story, in 9 types and 15 looks (kinetic slam, hacker decode,
+  highlighter, split, counters, progress bars, lists, versus, terminal alerts, lower thirds) with 8 typography fonts
+- **Picture looks** – colour grades, transitions between scenes, people and an optional recurring host in the AI pictures,
+  progress bar and animated SUBSCRIBE end card
 - **Render** – ffmpeg with NVENC, background music ducked under the voice, loudness-normalised
 - **Publishing** – thumbnails, titles, descriptions and tags; scheduled uploads into free slots; quota tracking;
   AI-content disclosure set automatically

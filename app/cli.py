@@ -94,6 +94,10 @@ def doctor() -> int:
     add("Visuals: own clips (assets/broll)", broll > 0, f"{broll} clip(s)" if broll else "none yet (optional)")
     add("Visuals: stock API keys", bool(stock), ", ".join(stock) if stock else "none (optional)")
     add("Visuals: AI images", ai_ok, ai_info)
+    from .agents import typography
+    have = len(typography.available())
+    add("Typography fonts", have == len(typography.FONTS),
+        f"{have}/{len(typography.FONTS)} story-animation fonts" + ("" if have == len(typography.FONTS) else " - run: ./ytm.sh fetch-fonts"))
     from .agents import animate
     av = animate.status()
     if not av["enabled"]:
@@ -187,6 +191,7 @@ def main(argv=None) -> int:
     sub.add_parser("tick")
     sub.add_parser("status")
     sub.add_parser("fetch-models")
+    sub.add_parser("fetch-fonts")
     vsm = sub.add_parser("voice-sample"); vsm.add_argument("slug"); vsm.add_argument("text", nargs="?")
     args = p.parse_args(argv)
 
@@ -212,7 +217,13 @@ def main(argv=None) -> int:
         except Exception as e:
             pipeline.on_job_failed(job, e)
             raise
+    elif args.cmd == "fetch-fonts":
+        from .agents import typography
+        _print(typography.fetch())
     elif args.cmd == "fetch-models":
+        from .agents import typography
+        print("Typography fonts for the story animations ...")
+        _print(typography.fetch())
         from .agents import imagegen
         print("Downloading SDXL base + Lightning + fp16 VAE (~7.5 GB) into models/hf ...")
         _print(imagegen.download())

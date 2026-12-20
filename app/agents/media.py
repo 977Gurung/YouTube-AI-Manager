@@ -240,8 +240,10 @@ def run(video_id: int) -> dict:
             prompt = prompts[si][cursor[si]] if cursor[si] < len(prompts[si]) else prompts[si][-1]
             cursor[si] += 1
             p["path"] = str(img_dir / f"img_{idx:03d}.png")
+            prompt, is_host = imagegen.with_people(prompt, cfg)          # v1.5: people + recurring host
             p["prompt"] = prompt
-            jobs.append({"prompt": prompt, "path": p["path"], "seed": imagegen.seed_for(video_id, idx)})
+            seed = imagegen.host_seed(ch.get("slug", "")) if is_host else imagegen.seed_for(video_id, idx)
+            jobs.append({"prompt": prompt, "path": p["path"], "seed": seed})
         try:
             imagegen.generate(jobs, fmt)
             ai_error = next((j["error"] for j in jobs if j.get("error")), None)

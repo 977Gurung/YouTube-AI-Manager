@@ -26,7 +26,19 @@ from ..util import clean_spoken, hex_to_ass, ts_ass
 
 log = logging.getLogger("ytm.story")
 
-TYPES = ("title", "stat", "quote", "alert", "chapter")
+TYPES = ("title", "stat", "quote", "alert", "chapter", "keyword", "list", "versus", "lower_third")
+# v1.5: each beat type has several looks ("styles"); a video rotates through them so no two look alike
+VARIANTS = {"title": ["trailer", "slam", "decode", "marker", "split"], "stat": ["counter", "bar"],
+            "quote": ["card", "editorial"], "alert": ["banner", "terminal"], "chapter": ["wipe"],
+            "keyword": ["echo"], "list": ["steps"], "versus": ["split"], "lower_third": ["bar"]}
+THEMES = {"auto": {},
+          "cinematic": {"title": ["trailer", "split", "slam"], "quote": ["editorial", "card"], "alert": ["banner"]},
+          "tech": {"title": ["decode", "slam", "split", "trailer"], "alert": ["terminal", "banner"], "quote": ["card", "editorial"]},
+          "bold": {"title": ["slam", "marker", "split"], "quote": ["card"], "alert": ["banner"]},
+          "editorial": {"title": ["trailer", "marker"], "quote": ["editorial"], "alert": ["banner"]},
+          "classic": {"title": ["trailer"], "stat": ["counter"], "quote": ["card"], "alert": ["banner"]}}
+GREEN, CYAN = "#3DDC84", "#4FD1E0"
+END_CARD = {"short": 2.6, "long": 6.0}       # seconds of "SUBSCRIBE" at the end
 RED, YELLOW, WHITE, BLACK = "#E5243B", "#FFD400", "#FFFFFF", "#000000"
 
 
@@ -212,6 +224,12 @@ def _prompt(narration: str, title: str, fmt: str, n: int, types: list[str]) -> s
                 'symbols/units (e.g. "4.5M", "81%", "$3B", "2,000"). "text": what it counts, max 4 words.',
         "quote": 'quote - a short powerful sentence worth reading on screen. "anchor" = the exact words, 5-14 words. "text": same words.',
         "alert": 'alert - a warning or a danger the viewer must notice (scam, attack, mistake to avoid). "text": max 5 words.',
+        "keyword": 'keyword - one or two punchy words that sum up a moment ("HACKED", "GAME OVER"). "text": 1-2 words.',
+        "list": 'list - when the narration lists steps, tips or reasons. "text": short heading (max 4 words), '
+                '"items": 2-4 items of max 5 words each, taken from what is said.',
+        "versus": 'versus - when two things are compared or contrasted. "left" and "right": max 3 words each, both said in the narration.',
+        "lower_third": 'lower_third - names a source, place, product or role the narration mentions. "label": 1-2 words '
+                       '(SOURCE, LOCATION, TOOL, WHO), "text": max 6 words, as said.',
     }
     allowed = "\n".join(f"- {kinds[t]}" for t in types if t in kinds)
     first = 'The first beat must be a "title" on the hook (the first sentence).' if fmt == "short" and "title" in types else ""
@@ -224,7 +242,9 @@ Pick up to {n} story beats, spread across the whole narration, in the order they
 {allowed}
 "anchor": 3-8 consecutive words COPIED EXACTLY from the narration, where the graphic should appear.
 Never invent numbers or facts. Use a stat only if that number is in the narration. {first}
-Return JSON: {{"beats": [{{"type": "title|stat|quote|alert", "anchor": "...", "text": "...", "value": "only for stat"}}]}}"""
+Mix different types; do not use the same type twice in a row.
+Return JSON: {{"beats": [{{"type": "{'|'.join(t for t in types if t in kinds)}", "anchor": "...", "text": "...", "value": "stat only",
+  "items": ["list only"], "left": "versus only", "right": "versus only", "label": "lower_third only"}}]}}"""
 
 
 ALERT_WORDS = {"warning", "never", "danger", "dangerous", "scam", "scams", "hack", "hacked", "hackers", "attack", "attackers",
@@ -326,6 +346,32 @@ def validate(raw: list[dict], words: list[dict], types: list[str], fmt: str) -> 
                 continue
             beat["words"] = [{"w": w["word"], "t": w["start"]} for w in words[i:min(j + 1, i + 16)]]
             beat["text"] = " ".join(spoken[:16])
+        elif kind == "keyword":
+            beat["text"] = " ".join((text or anchor).split()[:2]).upper()[:16]
+        elif kind in ("list", "versus", "lower_third"):
+            near = {_norm(w["word"]) for w in words[max(0, i - 40):j + 60]}
+            spoken = lambda t: _said(t, near)  # noqa: E731
+            if kind == "list":
+                items = [" ".join(clean_spoken(str(x)).split()[:5]) for x in (b.get("items") or []) if str(x).strip()]
+                items = [x for x in items if spoken(x)][:4]
+                if len(items) < 2:
+                    log.info("story list dropped (items not in the narration)")
+                    continue
+                beat["items"] = [x.upper() for x in items]
+                beat["text"] = " ".join(text.split()[:4]).upper()
+            elif kind == "versus":
+                left, right = (" ".join(clean_spoken(str(b.get(k) or "")).split()[:3]) for k in ("left", "right"))
+                if not (left and right and spoken(left) and spoken(right)):
+                    log.info("story versus dropped (sides not in the narration)")
+                    continue
+                beat["left"], beat["right"] = left.upper(), right.upper()
+                beat["text"] = f"{beat['left']} VS {beat['right']}"
+            else:
+                if not (text and spoken(text)):
+                    log.info("story lower third dropped (not in the narration): %s", text[:40])
+                    continue
+                beat["text"] = " ".join(text.split()[:6]).upper()
+                beat["label"] = " ".join(clean_spoken(str(b.get("label") or "")).split()[:2]).upper() or "NOTE"
         else:
             text = text or anchor
             beat["text"] = " ".join(text.split()[:6]).upper()
@@ -334,9 +380,42 @@ def validate(raw: list[dict], words: list[dict], types: list[str], fmt: str) -> 
     return out
 
 
-DUR = {"short": {"title": 2.3, "stat": 2.6, "quote": 1.2, "alert": 2.4, "chapter": 3.0},
-       "long": {"title": 3.0, "stat": 3.2, "quote": 1.5, "alert": 3.0, "chapter": 3.4}}
-PRIORITY = {"chapter": 0, "stat": 2, "alert": 3, "quote": 4, "title": 5}
+DUR = {"short": {"title": 2.3, "stat": 2.6, "quote": 1.2, "alert": 2.4, "chapter": 3.0,
+                 "keyword": 1.7, "list": 1.6, "versus": 2.8, "lower_third": 3.0},
+       "long": {"title": 3.0, "stat": 3.2, "quote": 1.5, "alert": 3.0, "chapter": 3.4,
+                "keyword": 2.2, "list": 2.0, "versus": 3.4, "lower_third": 3.6}}
+PRIORITY = {"chapter": 0, "stat": 2, "list": 2, "versus": 3, "alert": 3, "keyword": 4, "quote": 4, "lower_third": 5, "title": 5}
+
+
+def _said(text: str, near: set[str]) -> bool:
+    """At least half of the words that carry meaning (longer than 3 letters) were spoken nearby."""
+    content = [t for t in (_norm(x) for x in text.split()) if len(t) > 3] or [t for t in (_norm(x) for x in text.split()) if t]
+    return bool(content) and sum(1 for t in content if t in near) >= max(1, (len(content) + 1) // 2)
+
+
+def assign_styles(beats: list[dict], scfg: dict, seed: int = 0) -> None:
+    """Pick a look per beat: the theme's pool for that type (or every look), rotating so consecutive beats differ."""
+    theme = THEMES.get(str(scfg.get("theme", "auto")).lower(), {})
+    custom = scfg.get("styles") if isinstance(scfg.get("styles"), dict) else {}
+    turn: dict[str, int] = {}
+    last = None
+    for b in beats:
+        pool = [x for x in (custom.get(b["type"]) or theme.get(b["type"]) or VARIANTS.get(b["type"], ["default"]))
+                if x in VARIANTS.get(b["type"], [])] or VARIANTS.get(b["type"], ["default"])[:1]
+        if b["type"] == "stat" and not _is_pct(b.get("value", "")):
+            pool = [x for x in pool if x != "bar"] or ["counter"]
+        k = turn.get(b["type"], seed % max(1, len(pool)))
+        style = pool[k % len(pool)]
+        if style == last and len(pool) > 1:
+            k += 1
+            style = pool[k % len(pool)]
+        turn[b["type"]] = k + 1
+        b["style"] = last = style
+
+
+def _is_pct(value: str) -> bool:
+    pv = parse_value(value)
+    return bool(pv) and pv[2] == "%" and 0 < pv[1] <= 100
 
 
 def schedule(beats: list[dict], fmt: str, duration: float, scfg: dict, n: int) -> list[dict]:
@@ -346,6 +425,8 @@ def schedule(beats: list[dict], fmt: str, duration: float, scfg: dict, n: int) -
         d = DUR[fmt][b["type"]]
         if b["type"] == "quote":
             d = min(6.5, max(2.6, b["anchor_end"] - b["start"] + d))
+        elif b["type"] == "list":
+            d = min(5.8, d + 0.85 * len(b.get("items") or []))
         b["duration"] = d
     beats.sort(key=lambda b: b["start"])
     opening = next((b for b in beats if b["type"] == "title" and b["start"] < 3.0), None)
@@ -372,7 +453,9 @@ def schedule(beats: list[dict], fmt: str, duration: float, scfg: dict, n: int) -
 # ----------------------------------------------------------------------------------------- rendering
 class Canvas:
     def __init__(self, w: int, h: int, brand: str, fmt: str, display_font: str, label_font: str,
-                 display_path: str | None, label_path: str | None):
+                 display_path: str | None, label_path: str | None, pack=None):
+        from .typography import FontPack
+        self.pack = pack or FontPack((display_font, display_path), (label_font, label_path))
         self.w, self.h, self.fmt = w, h, fmt
         self.short = fmt == "short"
         self.brand = brand
@@ -566,8 +649,406 @@ class Canvas:
         self.ev(10, t0 + 0.3, t1, "BeatBox", f"{{\\an7\\pos({x:.0f},{y + nfs * 0.12:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0\\fscx0"
                                              f"\\t(0,650,0.5,\\fscx100){out}\\p1}}{self.rect(0, 0, tx - x + title_w, max(5, tfs * 0.07))}")
 
+    # ================================================================= v1.5 looks
+    DEFAULT_LOOK = {"title": "trailer", "stat": "counter", "quote": "card", "alert": "banner", "chapter": "wipe"}
+
     def draw(self, b: dict) -> None:
-        getattr(self, b["type"])(b)
+        style = b.get("style") or self.DEFAULT_LOOK.get(b["type"], "")
+        if style == self.DEFAULT_LOOK.get(b["type"]):
+            getattr(self, b["type"])(b)
+        else:
+            getattr(self, f"{b['type']}_{style}")(b)
+
+    def face(self, key: str) -> tuple[str, str | None]:
+        """ASS tags selecting a font of the pack, and its file (for measuring)."""
+        fam, path, bold = self.pack.get(key)
+        return f"\\fn{fam}\\b{bold}", path
+
+    @staticmethod
+    def circle(r: float) -> str:
+        k = 0.5523 * r
+        return (f"m {r:.0f} 0 b {r + k:.0f} 0 {2 * r:.0f} {r - k:.0f} {2 * r:.0f} {r:.0f} "
+                f"b {2 * r:.0f} {r + k:.0f} {r + k:.0f} {2 * r:.0f} {r:.0f} {2 * r:.0f} "
+                f"b {r - k:.0f} {2 * r:.0f} 0 {r + k:.0f} 0 {r:.0f} b 0 {r - k:.0f} {r - k:.0f} 0 {r:.0f} 0")
+
+    def _lines(self, text: str, base: float, key: str, max_w: float, max_lines: int, spacing: float = 0.0):
+        tags, path = self.face(key)
+        lines, fs = fit(text, base, max_w, path, spacing, max_lines=max_lines)
+        return tags, path, lines, fs
+
+    # -------------------------------------------------------------- title: kinetic word slam
+    def title_slam(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        tags, path = self.face("archivo")
+        base = self.unit * (0.2 if self.short else 0.15)
+        words = b["text"].split()
+        n = min(len(words), 3 if self.short else 2)
+        lines = _balance(words, n)
+        sizes = [min(base * 1.3, base * self.maxw / max(1.0, text_width(l, base, path))) for l in lines]
+        total = sum(sz * 1.0 for sz in sizes)
+        y = self.cy - total / 2
+        self.scrim(t0, t1, "&H70&")
+        g = 0
+        out = f"\\t({ms - 260},{ms},\\alpha&HFF&\\fscx88\\fscy88\\blur6)"
+        for k, (line, fs) in enumerate(zip(lines, sizes)):
+            yc = y + fs * 0.5
+            col = self.c(self.brand) if k % 2 else "&HFFFFFF&"
+            lw = text_width(line, fs, path)
+            x = self.cx - lw / 2
+            for wd in line.split():
+                ww = text_width(wd, fs, path)
+                at = g * 115
+                rot = (-7, 6, -4, 5)[g % 4]
+                self.ev(10, t0, t1, "Beat", f"{{\\an5\\pos({x + ww / 2:.0f},{yc:.0f}){tags}\\fs{fs:.0f}\\1c{col}\\bord{fs * 0.025:.0f}"
+                                            f"\\shad{fs * 0.05:.0f}\\4c&H000000&\\alpha&HFF&\\fscx175\\fscy175\\frz{rot}"
+                                            f"\\t({at},{at + 150},0.5,\\alpha&H00&\\fscx100\\fscy100\\frz0){out}}}{_esc(wd)}")
+                x += ww + text_width(" ", fs, path)
+                g += 1
+            y += fs
+
+    # -------------------------------------------------------------- title: hacker decode
+    def title_decode(self, b: dict) -> None:
+        import random
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        base = self.unit * (0.145 if self.short else 0.1)
+        tags, path, lines, fs = self._lines(b["text"], base, "mono", self.maxw, 3)
+        text = "\\N".join(_esc(x) for x in lines)
+        rnd = random.Random(b["text"])
+        chars = "#$%&@01<>/=+*?ABCDEFXZ"
+        steps, span = 16, 0.95
+        letters = [(li, ci) for li, line in enumerate(lines) for ci, ch in enumerate(line) if ch != " "]
+        self.scrim(t0, t1, "&H60&")
+        pos = f"\\an5\\pos({self.cx},{self.cy})"
+        for k in range(steps):
+            done = set(letters[:int(len(letters) * k / steps)])
+            rows = []
+            for li, line in enumerate(lines):
+                row = ""
+                for ci, ch in enumerate(line):
+                    if ch == " " or (li, ci) in done:
+                        row += f"{{\\1c&HFFFFFF&\\alpha&H00&}}{_esc(ch)}"
+                    else:
+                        row += f"{{\\1c{self.c(CYAN)}\\alpha&H40&}}{rnd.choice(chars)}"
+                rows.append(row)
+            sa, sb = t0 + span * k / steps, t0 + span * (k + 1) / steps
+            self.ev(10, sa, sb, "Beat", f"{{{pos}{tags}\\fs{fs:.0f}\\bord0\\shad0}}" + "\\N".join(rows))
+        hold = ms - int(span * 1000)
+        self.ev(9, t0 + span, t1, "Beat", f"{{{pos}{tags}\\fs{fs:.0f}\\1c{self.c(CYAN)}\\3c{self.c(CYAN)}\\bord{fs * 0.08:.0f}"
+                                          f"\\blur{fs * 0.3:.0f}\\alpha&H70&\\t(0,400,\\alpha&HB0&)\\t({hold - 250},{hold},\\alpha&HFF&)}}{text}")
+        self.ev(10, t0 + span, t1, "Beat", f"{{{pos}{tags}\\fs{fs:.0f}\\1c&HFFFFFF&\\bord0\\shad0"
+                                           f"\\t({hold - 250},{hold},\\alpha&HFF&)}}{text}")
+        widest = max(text_width(l, fs, path) for l in lines)
+        bh = fs * 1.05 * len(lines)
+        for yy in (self.cy - bh / 2 - fs * 0.35, self.cy + bh / 2 + fs * 0.35):          # HUD rules grow from the centre
+            self.ev(10, t0, t1, "BeatBox", f"{{\\an5\\pos({self.cx},{yy:.0f})\\1c{self.c(CYAN)}\\bord0\\shad0\\fscx0"
+                                           f"\\t(0,500,0.5,\\fscx100)\\t({ms - 300},{ms},\\fscx0)\\p1}}{self.rect(0, 0, widest + fs, max(3, fs * 0.04))}")
+        last_w = text_width(lines[-1], fs, path)
+        cx = self.cx + last_w / 2 + fs * 0.35
+        cy = self.cy + bh / 2 - fs * 0.55
+        blink = "".join(f"\\t({a},{a + 1},\\alpha&H{'FF' if k % 2 else '00'}&)" for k, a in enumerate(range(400, max(500, hold - 300), 260)))
+        self.ev(10, t0 + span, t1, "Beat", f"{{\\an5\\pos({cx:.0f},{cy:.0f}){tags}\\fs{fs:.0f}\\1c{self.c(CYAN)}\\bord0{blink}"
+                                           f"\\t({hold - 250},{hold},\\alpha&HFF&)}}_")
+
+    # -------------------------------------------------------------- title: highlighter bars
+    def title_marker(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        base = self.unit * (0.13 if self.short else 0.1)
+        tags, path, lines, fs = self._lines(b["text"], base, "archivo", self.maxw * 0.9, 3 if self.short else 2)
+        self.scrim(t0, t1, "&H80&")
+        lh = fs * 1.22
+        y = self.cy - lh * len(lines) / 2 + lh / 2
+        for k, line in enumerate(lines):
+            lw = text_width(line, fs, path)
+            pad = fs * 0.32
+            bw, bh = lw + pad * 2, fs * 1.08
+            x0, y0 = self.cx - bw / 2, y - bh / 2
+            at = k * 150
+            self.ev(8, t0, t1, "BeatBox", f"{{\\an7\\pos({x0:.0f},{y0:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0\\fax-0.12"
+                                          f"\\clip({x0 - 40:.0f},{y0 - 10:.0f},{x0 - 40:.0f},{y0 + bh + 10:.0f})"
+                                          f"\\t({at},{at + 320},0.6,\\clip({x0 - 40:.0f},{y0 - 10:.0f},{x0 + bw + 60:.0f},{y0 + bh + 10:.0f}))"
+                                          f"\\t({ms - 320},{ms},\\clip({x0 + bw + 60:.0f},{y0 - 10:.0f},{x0 + bw + 60:.0f},{y0 + bh + 10:.0f}))"
+                                          f"\\p1}}{self.rect(0, 0, bw, bh)}")
+            self.ev(10, t0, t1, "Beat", f"{{\\an5\\move({self.cx},{y + 18:.0f},{self.cx},{y:.0f},{at + 140},{at + 420}){tags}\\fs{fs:.0f}"
+                                        f"\\1c&H111111&\\bord0\\shad0\\fax-0.12\\alpha&HFF&\\t({at + 140},{at + 380},\\alpha&H00&)"
+                                        f"\\t({ms - 300},{ms - 120},\\alpha&HFF&)}}{_esc(line)}")
+            y += lh
+
+    # -------------------------------------------------------------- title: split halves
+    def title_split(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        base = self.unit * (0.25 if self.short else 0.19)
+        tags, path, lines, fs = self._lines(b["text"], base, "bebas", self.maxw, 2)
+        text = "\\N".join(_esc(l) for l in lines)
+        widest = max(text_width(l, fs, path) for l in lines)
+        bh = fs * 1.0 * len(lines)
+        top, mid, bot = self.cy - bh / 2 - 20, self.cy, self.cy + bh / 2 + 20
+        self.scrim(t0, t1, "&H6A&")
+        enter_end = max(0.5, (t1 - t0) - 0.4)
+        far = widest * 0.9 + 200
+        for (ya, yb), sign in (((top, mid), -1), ((mid, bot), 1)):
+            clip = f"\\clip(0,{ya:.0f},{self.w},{yb:.0f})"
+            look = f"{tags}\\fs{fs:.0f}\\1c&HFFFFFF&\\bord0\\shad{fs * 0.04:.0f}\\4c&H000000&{clip}"
+            self.ev(10, t0, t0 + enter_end, "Beat", f"{{\\an5\\move({self.cx + sign * far:.0f},{self.cy},{self.cx},{self.cy},0,480){look}}}{text}")
+            self.ev(10, t0 + enter_end, t1, "Beat", f"{{\\an5\\move({self.cx},{self.cy},{self.cx - sign * far:.0f},{self.cy},0,380){look}"
+                                                     f"\\t(0,380,\\alpha&HFF&)}}{text}")
+        self.ev(11, t0 + 0.42, t0 + 1.1, "BeatBox", f"{{\\an5\\pos({self.cx},{mid:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0\\fscx0"
+                                                    f"\\t(0,220,\\fscx100)\\t(300,680,\\alpha&HFF&)\\p1}}{self.rect(0, 0, widest + 80, max(4, fs * 0.03))}")
+
+    # -------------------------------------------------------------- keyword: outline to fill with echoes
+    def keyword_echo(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        base = self.unit * (0.3 if self.short else 0.22)
+        tags, path, lines, fs = self._lines(b["text"], base, "archivo", self.maxw, 2)
+        text = "\\N".join(_esc(l) for l in lines)
+        pos = f"\\an5\\pos({self.cx},{self.cy})"
+        self.scrim(t0, t1, "&H68&")
+        for k, sc in enumerate((140, 175, 215)):          # pulse rings of the word
+            a = 300 + k * 90
+            self.ev(8, t0, t1, "Beat", f"{{{pos}{tags}\\fs{fs:.0f}\\1a&HFF&\\3c{self.c(self.brand)}\\bord{fs * 0.018:.0f}\\shad0"
+                                       f"\\alpha&HFF&\\t({a},{a + 1},\\3a&H30&)\\t({a},{a + 650},\\fscx{sc}\\fscy{sc}\\3a&HFF&)}}{text}")
+        self.ev(10, t0, t1, "Beat", f"{{{pos}{tags}\\fs{fs:.0f}\\1c&HFFFFFF&\\1a&HFF&\\3c&HFFFFFF&\\bord{fs * 0.03:.0f}"
+                                    f"\\shad{fs * 0.07:.0f}\\4c{self.c(self.brand)}\\4a&HFF&\\fscx135\\fscy135"
+                                    f"\\t(0,280,0.5,\\fscx100\\fscy100)\\t(330,620,\\1a&H00&\\4a&H00&)"
+                                    f"\\t({ms - 280},{ms},\\alpha&HFF&\\fscx80\\fscy80)}}{text}")
+
+    # -------------------------------------------------------------- list: numbered steps
+    def list_steps(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        items = b.get("items") or []
+        tags, path = self.face("bebas")
+        ntags, npath = self.face("anton")
+        fs = self.unit * (0.085 if self.short else 0.062)
+        r = fs * 0.5
+        maxw = self.maxw - r * 2 - fs
+        fs = min(fs, min(fs * maxw / max(1.0, text_width(x, fs, path)) for x in items))
+        r = fs * 0.5
+        row = fs * 1.55
+        head = b.get("text") or ""
+        hfs = fs * 0.7
+        widest = max(text_width(x, fs, path) for x in items)
+        bw = widest + r * 2 + fs * 1.6
+        bh = row * len(items) + (hfs * 1.6 if head else 0) + fs * 0.6
+        bx, by = self.cx - bw / 2, self.cy - bh / 2
+        out = f"\\t({ms - 300},{ms},\\alpha&HFF&)"
+        self.scrim(t0, t1, "&H80&")
+        self.ev(7, t0, t1, "BeatBox", f"{{\\an7\\move({bx - 30:.0f},{by:.0f},{bx:.0f},{by:.0f},0,300)\\1c&H140F0C&\\bord0\\shad0"
+                                      f"\\alpha&HFF&\\t(0,260,\\alpha&H38&){out}\\p1}}{self.rect(0, 0, bw, bh)}")
+        y = by + fs * 0.5
+        if head:
+            self.ev(10, t0 + 0.1, t1, "BeatLabel", f"{{\\an7\\pos({bx + fs * 0.6:.0f},{y:.0f}){tags}\\fs{hfs:.0f}\\fsp{hfs * 0.08:.1f}"
+                                                   f"\\1c{self.c(self.brand)}\\bord0\\shad0\\alpha&HFF&\\t(0,300,\\alpha&H00&){out}}}{_esc(head)}")
+            y += hfs * 1.6
+        step = min(0.85, max(0.35, ((t1 - t0) - 1.3) / max(1, len(items))))
+        for k, item in enumerate(items):
+            at = int((0.35 + k * step) * 1000)
+            cy = y + row / 2
+            cx = bx + fs * 0.6 + r
+            self.ev(9, t0, t1, "BeatBox", f"{{\\an5\\pos({cx:.0f},{cy:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0\\fscx0\\fscy0"
+                                          f"\\t({at},{at + 180},0.5,\\fscx118\\fscy118)\\t({at + 180},{at + 300},\\fscx100\\fscy100){out}"
+                                          f"\\p1}}{self.circle(r)}")
+            self.ev(10, t0, t1, "Beat", f"{{\\an5\\pos({cx:.0f},{cy + r * 0.05:.0f}){ntags}\\fs{fs * 0.72:.0f}\\1c&H111111&\\bord0\\shad0"
+                                        f"\\alpha&HFF&\\t({at + 120},{at + 260},\\alpha&H00&){out}}}{k + 1}")
+            tx = cx + r + fs * 0.45
+            self.ev(10, t0, t1, "Beat", f"{{\\an4\\move({tx + 40:.0f},{cy:.0f},{tx:.0f},{cy:.0f},{at + 80},{at + 380}){tags}\\fs{fs:.0f}"
+                                        f"\\1c&HFFFFFF&\\bord0\\shad0\\alpha&HFF&\\t({at + 80},{at + 330},\\alpha&H00&){out}}}{_esc(item)}")
+            y += row
+
+    # -------------------------------------------------------------- versus
+    def versus_split(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        tags, path = self.face("anton")
+        base = self.unit * (0.13 if self.short else 0.1)
+        room = self.maxw if self.short else self.w * 0.36
+        sides = [b["left"], b["right"]]
+        fss = [min(base, base * room / max(1.0, text_width(x, base, path))) for x in sides]
+        out = f"\\t({ms - 300},{ms},\\alpha&HFF&)"
+        self.scrim(t0, t1, "&H70&")
+        if self.short:
+            spots = [(self.cx, self.cy - self.unit * 0.24, self.cx, self.cy - self.unit * 0.24 - 300),
+                     (self.cx, self.cy + self.unit * 0.24, self.cx, self.cy + self.unit * 0.24 + 300)]
+        else:
+            spots = [(self.w * 0.27, self.cy, -400, None), (self.w * 0.73, self.cy, self.w + 400, None)]
+        for k, (side, fs) in enumerate(zip(sides, fss)):
+            x, y, fx, fy = spots[k]
+            fx, fy = (fx, y) if fy is None else (fx, fy)
+            col = "&HFFFFFF&" if k == 0 else self.c(self.brand)
+            at = k * 150
+            self.ev(10, t0, t1, "Beat", f"{{\\an5\\move({fx:.0f},{fy:.0f},{x:.0f},{y:.0f},{at},{at + 420}){tags}\\fs{fs:.0f}\\1c{col}"
+                                        f"\\bord{fs * 0.03:.0f}\\shad{fs * 0.05:.0f}\\4c&H000000&{out}}}{_esc(side)}")
+        rr = self.unit * (0.075 if self.short else 0.06)
+        self.ev(11, t0 + 0.45, t1, "BeatBox", f"{{\\an5\\pos({self.cx},{self.cy})\\1c{self.c(RED)}\\bord0\\shad0\\fscx0\\fscy0"
+                                              f"\\t(0,200,0.5,\\fscx120\\fscy120)\\t(200,320,\\fscx100\\fscy100){out}\\p1}}{self.circle(rr)}")
+        self.ev(12, t0 + 0.45, t1, "Beat", f"{{\\an5\\pos({self.cx},{self.cy}){tags}\\fs{rr * 1.05:.0f}\\1c&HFFFFFF&\\bord0\\shad0"
+                                           f"\\frz-14\\fscx0\\fscy0\\t(60,260,0.5,\\fscx100\\fscy100\\frz0){out}}}VS")
+        band = max(4, self.unit * 0.006)              # a thin divider through the VS badge
+        if self.short:
+            line = f"\\an5\\pos({self.cx},{self.cy})\\fscx0\\t(0,420,\\fscx100)"
+            shape = self.rect(0, 0, self.w * 0.72, band)
+        else:
+            line = f"\\an5\\pos({self.cx},{self.cy})\\fscy0\\t(0,420,\\fscy100)"
+            shape = self.rect(0, 0, band, self.h * 0.5)
+        self.ev(9, t0 + 0.3, t1, "BeatBox", f"{{{line}\\1c{self.c(self.brand)}\\alpha&H50&\\bord0\\shad0{out}\\p1}}{shape}")
+
+    # -------------------------------------------------------------- lower third
+    def lower_third_bar(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        tags, path = self.face("archivo")
+        ltags, lpath = self.face("bebas")
+        fs = self.unit * (0.058 if self.short else 0.045)
+        fs = min(fs, fs * (self.w * 0.8) / max(1.0, text_width(b["text"], fs, path)))
+        lfs = fs * 0.75
+        x = self.w * (0.07 if self.short else 0.06)
+        y = self.h * (0.6 if self.short else 0.78)
+        tw = text_width(b["text"], fs, path)
+        lw = text_width(b["label"], lfs, lpath) + lfs
+        bw, bh = tw + fs * 1.2, fs * 1.55
+        accent = max(6, fs * 0.16)
+        clip_in = (f"\\clip({x:.0f},{y - 200:.0f},{x:.0f},{y + bh + 10:.0f})"
+                   f"\\t(0,380,0.6,\\clip({x:.0f},{y - 200:.0f},{x + bw + accent + 20:.0f},{y + bh + 10:.0f}))"
+                   f"\\t({ms - 350},{ms},\\clip({x:.0f},{y - 200:.0f},{x:.0f},{y + bh + 10:.0f}))")
+        self.ev(8, t0, t1, "BeatBox", f"{{\\an7\\pos({x:.0f},{y:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0\\p1}}{self.rect(0, 0, accent, bh)}")
+        self.ev(8, t0, t1, "BeatBox", f"{{\\an7\\pos({x + accent:.0f},{y:.0f})\\1c&H17110D&\\alpha&H20&\\bord0\\shad0{clip_in}\\p1}}{self.rect(0, 0, bw, bh)}")
+        self.ev(9, t0 + 0.15, t1, "BeatBox", f"{{\\an7\\pos({x + accent:.0f},{y - lfs * 1.25:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0{clip_in}"
+                                             f"\\p1}}{self.rect(0, 0, lw, lfs * 1.2)}")
+        self.ev(10, t0 + 0.15, t1, "BeatLabel", f"{{\\an4\\pos({x + accent + lfs * 0.5:.0f},{y - lfs * 0.62:.0f}){ltags}\\fs{lfs:.0f}"
+                                                f"\\fsp{lfs * 0.06:.1f}\\1c&H111111&\\bord0\\shad0{clip_in}}}{_esc(b['label'])}")
+        self.ev(10, t0, t1, "Beat", f"{{\\an4\\pos({x + accent + fs * 0.6:.0f},{y + bh / 2:.0f}){tags}\\fs{fs:.0f}\\1c&HFFFFFF&"
+                                    f"\\bord0\\shad0{clip_in}}}{_esc(b['text'])}")
+
+    # -------------------------------------------------------------- quote: editorial serif
+    def quote_editorial(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        tags, path = self.face("serif_i")
+        qtags, _ = self.face("serif")
+        base = self.unit * (0.115 if self.short else 0.07)
+        words = [w["w"] for w in b["words"]]
+        lines, fs = fit(" ".join(words), base, self.w * (0.78 if self.short else 0.66), path, max_lines=5 if self.short else 3)
+        widest = max(text_width(l, fs, path) for l in lines)
+        lh = fs * 1.12
+        bh = lh * len(lines)
+        x0, y0 = self.cx - widest / 2, self.cy - bh / 2
+        out = f"\\t({ms - 330},{ms},\\alpha&HFF&)"
+        self.scrim(t0, t1, "&H88&")
+        qfs = fs * 3.4
+        self.ev(9, t0, t1, "Beat", f"{{\\an1\\pos({x0 - fs * 0.2:.0f},{y0 + fs * 0.9:.0f}){qtags}\\fs{qfs:.0f}\\1c{self.c(self.brand)}"
+                                   f"\\bord0\\shad0\\alpha&HFF&\\t(0,300,\\alpha&H00&){out}}}\u201c")
+        for yy, delay in ((y0 - fs * 0.55, 0), (y0 + bh + fs * 0.35, 120)):
+            self.ev(9, t0, t1, "BeatBox", f"{{\\an7\\pos({x0:.0f},{yy:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0\\fscx0"
+                                          f"\\t({delay},{delay + 600},0.5,\\fscx100){out}\\p1}}{self.rect(0, 0, widest * 0.35, max(3, fs * 0.05))}")
+        times, k, rows = [w["t"] for w in b["words"]], 0, []
+        for line in lines:
+            parts = []
+            for word in line.split():
+                at = int(max(0.0, (times[k] if k < len(times) else times[-1]) - t0) * 1000)
+                parts.append(f"{{\\alpha&HFF&\\t({at},{at + 220},\\alpha&H00&){out}}}{_esc(word)}")
+                k += 1
+            rows.append(" ".join(parts))
+        self.ev(10, t0, t1, "BeatLabel", f"{{\\an7\\pos({x0:.0f},{y0:.0f}){tags}\\fs{fs:.0f}\\q2\\1c&HFFFFFF&\\bord0"
+                                         f"\\shad{max(1, fs * 0.03):.0f}\\4c&H000000&}}" + "\\N".join(rows))
+
+    # -------------------------------------------------------------- alert: terminal window
+    def alert_terminal(self, b: dict) -> None:
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        tags, path = self.face("mono")
+        fs = self.unit * (0.078 if self.short else 0.05)
+        body = "> " + b["text"]
+        win_w = min(self.w * 0.92, max(self.w * 0.55, text_width(body, fs, path) + fs * 2.2))
+        lines, fs = fit(body, fs, win_w - fs * 2.2, path, max_lines=3)
+        bar = fs * 1.3
+        bh = bar + fs * 1.25 * (len(lines) + 1) + fs * 0.9
+        bx, by = self.cx - win_w / 2, self.cy - bh / 2
+        out = f"\\t({ms - 300},{ms},\\alpha&HFF&)"
+        self.scrim(t0, t1, "&H70&")
+        self.ev(7, t0, t1, "BeatBox", f"{{\\an7\\pos({bx:.0f},{by:.0f})\\1c&H1A1511&\\bord0\\shad0\\alpha&H10&{out}\\p1}}{self.rect(0, 0, win_w, bh)}")
+        self.ev(8, t0, t1, "BeatBox", f"{{\\an7\\pos({bx:.0f},{by:.0f})\\1c&H3A3330&\\bord0\\shad0{out}\\p1}}{self.rect(0, 0, win_w, bar)}")
+        for k, col in enumerate(("#FF5F57", "#FEBC2E", "#28C840")):
+            r = bar * 0.17
+            self.ev(9, t0, t1, "BeatBox", f"{{\\an7\\pos({bx + bar * 0.45 + k * r * 3.2:.0f},{by + bar / 2 - r:.0f})\\1c{self.c(col)}"
+                                          f"\\bord0\\shad0{out}\\p1}}{self.circle(r)}")
+        self.ev(9, t0, t1, "BeatLabel", f"{{\\an5\\pos({self.cx},{by + bar / 2:.0f}){tags}\\fs{fs * 0.55:.0f}\\1c&H9A9A9A&\\bord0\\shad0{out}}}security.log")
+        tx, ty = bx + fs * 1.1, by + bar + fs * 0.75
+        blink = "".join(f"\\t({a},{a + 1},\\alpha&H{'FF' if k % 2 else '00'}&)" for k, a in enumerate(range(0, 2000, 300)))
+        self.ev(10, t0 + 0.1, t1, "Beat", f"{{\\an7\\pos({tx:.0f},{ty:.0f}){tags}\\fs{fs:.0f}\\1c{self.c(RED)}\\bord0\\shad0{blink}{out}}}[!] WARNING")
+        total_chars = sum(len(l) for l in lines)
+        type_s = min(1.3, max(0.5, total_chars * 0.04))
+        steps = max(4, min(26, total_chars))
+        y2 = ty + fs * 1.25
+        start = t0 + 0.4
+        for k in range(steps + 1):
+            n, rows = int(total_chars * k / steps), []
+            for line in lines:
+                rows.append(line[:max(0, n)])
+                n -= len(line)
+                if n <= 0:
+                    break
+            sa = start + type_s * k / steps
+            last = k == steps
+            sb = t1 if last else start + type_s * (k + 1) / steps
+            fade = f"\\t({int((t1 - sa) * 1000) - 300},{int((t1 - sa) * 1000)},\\alpha&HFF&)" if last else ""
+            self.ev(10, sa, sb, "Beat", f"{{\\an7\\pos({tx:.0f},{y2:.0f}){tags}\\fs{fs:.0f}\\1c{self.c(GREEN)}\\bord0\\shad0{fade}}}"
+                                        + "\\N".join(_esc(r) for r in rows) + ("" if last else "_"))
+
+    # -------------------------------------------------------------- stat: percentage bar
+    def stat_bar(self, b: dict) -> None:
+        self.stat(b)
+        t0, t1 = b["start"], b["end"]
+        ms = int((t1 - t0) * 1000)
+        pv = parse_value(b["value"])
+        pct = max(1.0, min(100.0, pv[1]))
+        bw = self.maxw * 0.8
+        bh = max(10, self.unit * 0.022)
+        x0 = self.cx - bw / 2
+        y0 = self.cy + self.unit * (0.34 if self.short else 0.3)
+        out = f"\\t({ms - 320},{ms},\\alpha&HFF&)"
+        self.ev(9, t0 + 0.2, t1, "BeatBox", f"{{\\an7\\pos({x0:.0f},{y0:.0f})\\1c&HFFFFFF&\\alpha&HC0&\\bord0\\shad0{out}\\p1}}{self.rect(0, 0, bw, bh)}")
+        self.ev(10, t0 + 0.2, t1, "BeatBox", f"{{\\an7\\pos({x0:.0f},{y0:.0f})\\1c{self.c(self.brand)}\\bord0\\shad0\\fscx0"
+                                             f"\\t(0,950,0.45,\\fscx{pct:.0f}){out}\\p1}}{self.rect(0, 0, bw, bh)}")
+
+    # ================================================================= branding: progress bar, channel name, end card
+    def branding(self, cfg: dict, channel_name: str, duration: float, beats: list[dict]) -> None:
+        if cfg.get("progress_bar", True) and self.short:
+            self.ev(3, 0, duration, "BeatBox", f"{{\\an7\\pos(0,0)\\1c{self.c(self.brand)}\\alpha&H20&\\bord0\\shad0\\fscx0"
+                                              f"\\t(0,{int(duration * 1000)},\\fscx100)\\p1}}{self.rect(0, 0, self.w, max(6, self.unit * 0.008))}")
+        name = (channel_name or "").upper()
+        if cfg.get("lower_third", True) and not self.short and name:
+            start = 1.5
+            for b in beats:
+                if b["start"] < start + 4.5 and b["end"] > start:
+                    start = b["end"] + 0.4
+            if start < 20:
+                self.lower_third_bar({"start": start, "end": start + 4.0, "text": name, "label": "SUBSCRIBE FOR MORE"})
+        if cfg.get("end_card", True) and duration > 8:
+            span = END_CARD[self.fmt]
+            t0 = max(0.0, duration - span)
+            tags, path = self.face("archivo")
+            fs = self.unit * (0.05 if self.short else 0.05)
+            label = "SUBSCRIBE"
+            w = text_width("SUBSCRIBED", fs, path) + fs * 2.2
+            h = fs * 2.0
+            cy = self.h * (0.17 if self.short else 0.8)
+            x0 = self.cx - w / 2
+            click = int(span * 1000 * 0.45)
+            self.ev(14, t0, duration, "BeatBox", f"{{\\an7\\pos({x0:.0f},{cy - h / 2:.0f})\\1c{self.c(RED)}\\bord0\\shad0\\alpha&HFF&"
+                                                f"\\t(0,250,\\alpha&H00&)\\t({click},{click + 120},\\1c&H555555&)\\p1}}{self.rect(0, 0, w, h)}")
+            self.ev(15, t0, t0 + click / 1000, "Beat", f"{{\\an5\\pos({self.cx},{cy:.0f}){tags}\\fs{fs:.0f}\\1c&HFFFFFF&\\bord0\\shad0"
+                                                     f"\\alpha&HFF&\\t(0,250,\\alpha&H00&)}}{label}")
+            self.ev(15, t0 + click / 1000, duration, "Beat", f"{{\\an5\\pos({self.cx},{cy:.0f}){tags}\\fs{fs:.0f}\\1c&HFFFFFF&\\bord0\\shad0"
+                                                           f"\\fscx90\\fscy90\\t(0,140,\\fscx100\\fscy100)}}SUBSCRIBED")
+            if name and not self.short:
+                ntags, npath = self.face("bebas")
+                self.ev(15, t0, duration, "BeatLabel", f"{{\\an2\\pos({self.cx},{cy - h / 2 - fs * 0.3:.0f}){ntags}\\fs{fs * 0.9:.0f}"
+                                                      f"\\fsp{fs * 0.08:.1f}\\1c&HFFFFFF&\\bord{max(1, fs * 0.04):.0f}\\alpha&HFF&"
+                                                      f"\\t(0,300,\\alpha&H00&)}}{_esc(name)}")
 
 
 def styles(c: Canvas) -> list[str]:
@@ -663,14 +1144,36 @@ def build(v: dict, channel_cfg: dict, words: list[dict], ass_path: Path, w: int,
     d = ass_path.parent
     dfont, lfont, dpath, lpath = fonts(d, display_name)
     canvas = Canvas(w, h, brand, v["format"], dfont, lfont, dpath, lpath)
+    bcfg = scfg.get("branding", {}) if isinstance(scfg.get("branding"), dict) else {"enabled": scfg.get("branding", True)}
+    if bcfg.get("enabled", True) and bcfg.get("end_card", True) and duration > 8:   # keep the end card clear
+        free = duration - END_CARD[v["format"]] - 0.3
+        beats = [b for b in beats if b["start"] < free - 0.8]
+        for b in beats:
+            if b["end"] > free:
+                b["end"] = round(free, 2)
+                b["duration"] = round(b["end"] - b["start"], 2)
+    assign_styles(beats, scfg, int(v.get("id") or 0))
     drawn = []
     for b in beats:
         try:
             canvas.draw(b)
             drawn.append(b)
         except Exception as e:  # noqa: BLE001 - one odd beat must not cost the video
-            log.warning("story beat %s skipped: %s", b.get("type"), e)
+            log.warning("story beat %s (%s) skipped: %s", b.get("type"), b.get("style"), e)
+    windows = len(canvas.events)
+    if bcfg.get("enabled", True):
+        try:
+            name = (channel_cfg or {}).get("handle") or (channel_cfg or {}).get("display_name") or v.get("channel_name") or ""
+            canvas.branding(bcfg, name, duration, drawn)
+        except Exception as e:  # noqa: BLE001
+            log.warning("branding skipped: %s", e)
     merge(ass_path, canvas, drawn, bool(scfg.get("hide_captions", True)))
-    (d / "beats.json").write_text(json.dumps([{k: x[k] for k in ("type", "start", "end", "text", "value", "source") if k in x}
+    (d / "fonts").mkdir(exist_ok=True)
+    for f in canvas.pack.used:                         # every face the beats use, next to the subtitles
+        dst = d / "fonts" / f.name
+        if not dst.exists():
+            shutil.copyfile(f, dst)
+    (d / "beats.json").write_text(json.dumps([{k: x[k] for k in ("type", "style", "start", "end", "text", "value", "items", "source") if k in x}
                                               for x in drawn], indent=1, ensure_ascii=False), encoding="utf-8")
-    return {"beats": len(drawn), "beat_types": sorted({b["type"] for b in drawn}), "beat_source": drawn[0]["source"] if drawn else None}
+    return {"beats": len(drawn), "beat_types": sorted({b["type"] for b in drawn}), "beat_styles": sorted({b.get("style", "") for b in drawn}),
+            "beat_source": drawn[0]["source"] if drawn else None, "branding_events": len(canvas.events) - windows}

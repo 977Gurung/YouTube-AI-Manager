@@ -62,6 +62,11 @@ voice:
 
 video:
   fps: 30
+  look: cinematic              # colour grade of the pictures: cinematic | tech | vibrant | warm | noir | clean | none (per channel: look:)
+  transitions: auto            # auto (dissolves, slides, zooms) | cut | dissolve | fade | smoothleft | ... (per channel: transitions:)
+  transition_sec:
+    short: 0.35
+    long: 0.6
   music_dir: ./assets/music    # drop royalty-free tracks here (YouTube Audio Library etc.); auto-ducked under voice
   music_volume: 0.08
   short:
@@ -87,8 +92,18 @@ video:
   story:                       # cinematic story animations that follow the narration (per channel: story: false | {...})
     enabled: true
     formats: [short, long]
-    types: [title, stat, quote, alert, chapter]   # title = trailer headline, stat = counting number, quote = card,
-                                                  # alert = security warning, chapter = long-video chapter titles
+    types: [title, stat, quote, alert, keyword, list, versus, lower_third, chapter]
+    # title = headline, stat = counting number, quote = quote card, alert = security warning, keyword = 1-2 punchy words,
+    # list = numbered steps, versus = A vs B, lower_third = source / place / tool, chapter = long-video chapter titles
+    theme: auto                # looks to rotate through: auto (all) | cinematic | tech | bold | editorial | classic
+    # styles: {title: [slam, decode]}   # or pick looks per type: title trailer|slam|decode|marker|split,
+    #                                   # stat counter|bar, quote card|editorial, alert banner|terminal
+    font_dir: ./assets/fonts   # typography fonts (./ytm.sh fetch-fonts)
+    branding:                  # channel touches, on top of the beats
+      enabled: true
+      progress_bar: true       # Shorts: thin progress bar along the top
+      lower_third: true        # long videos: channel name early on
+      end_card: true           # last seconds: animated SUBSCRIBE button
     use_llm: true              # the AI picks the moments; false = simple rules (hook title, spoken numbers, warnings)
     short_every_sec: 12        # about one beat per this many seconds
     long_every_sec: 45
@@ -122,6 +137,9 @@ ai_images:                     # SDXL + SDXL-Lightning on the GPU for sections w
   motion_zoom: 0.12            # slow zoom/pan amount on each still
   style: "cinematic photograph, natural light, rich detail, shallow depth of field"
   prompt_with_llm: true        # local LLM writes a scene prompt per image from the narration
+  people: some                 # people in the pictures: often | some | rare | never (per channel: people:)
+  people_context: ""           # e.g. "Abu Dhabi and Dubai, Emirati and expat professionals" (per channel too)
+  # per channel: host_character: "a friendly tech presenter in his 30s, short beard, navy blazer" - a recurring host
   cache_dir: ./models/hf
 
 ai_video:                      # animate the AI stills with LTX-Video 2B (image-to-video) on the GPU

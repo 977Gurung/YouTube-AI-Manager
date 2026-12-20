@@ -4,6 +4,25 @@ All notable changes to YouTube AI Manager. Versions follow [Semantic Versioning]
 **MAJOR** = changes that need manual steps or break existing config/data, **MINOR** = new features,
 **PATCH** = fixes and small tweaks. The installed version: `./ytm.sh version`, the dashboard header, or `GET /api/health`.
 
+## [1.5.0] - 2026-12-20
+### Added
+- **Typography and new looks for the story beats**: 8 fonts (Anton, Bebas Neue, Archivo Black, DM Serif Display,
+  Space Mono, Russo One, Bungee, Permanent Marker; `./ytm.sh fetch-fonts`, also during install / upgrade)
+  - titles: `slam` (kinetic words), `decode` (hacker scramble), `marker` (highlighter bars), `split` (sliding halves),
+    besides the original `trailer`; stats: `bar` for percentages; quotes: `editorial` serif; alerts: `terminal` window
+  - new beat types: `keyword`, `list` (numbered steps), `versus` (A vs B), `lower_third` (source / place / tool) -
+    only with words that were actually spoken
+  - looks rotate within a video; `video.story.theme` (auto, cinematic, tech, bold, editorial, classic) or `styles`
+  - branding: progress bar on Shorts, channel name in long videos, animated SUBSCRIBE end card
+- **Picture looks**: colour grades (`video.look`: cinematic, tech, vibrant, warm, noir, clean, none) applied to the
+  pictures only, and transitions between scenes (`video.transitions`: dissolves, slides, zooms; `cut` = as before)
+- **People in the AI pictures**: `ai_images.people` (often / some / rare / never), `people_context`, and an optional
+  recurring `host_character` per channel; realism hints for faces and hands
+- `./ytm.sh doctor` checks the typography fonts
+### Changed
+- Jobs tab, quota card: shows the time left until the YouTube quota resets ("resets in 5 h 12 min (11:00 your
+  time)") instead of "resets at midnight Pacific time"; `GET /api/usage` returns `youtube.reset_at`
+
 ## [1.4.1] - 2026-12-17
 ### Changed
 - The product is now called **YouTube AI Manager** everywhere (was "YT AI Manager"): dashboard header, browser tab,

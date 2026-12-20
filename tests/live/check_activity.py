@@ -212,7 +212,7 @@ try:
         ft = p.inner_text(".app-footer")
         check("footer: copyright, developer and GitHub link", "© 2026 Yubaraj Gurung" in ft and "Developed by Yubaraj Gurung" in ft and
               p.get_attribute(".app-footer a", "href") == "https://github.com/977Gurung/YouTube-AI-Manager", ft)
-        check("footer shows the installed version", "v1.4.1" in ft, ft)
+        check("footer shows the installed version", "v1.5.0" in ft, ft)
         p.click("#tabs button[data-tab=review]"); p.wait_for_timeout(800)
         check("existing tabs unchanged: Review still loads", p.locator("#tab-review.active").count() == 1 and p.locator("#kpis .kpi").count() == 6)
         p.emulate_media(color_scheme="light"); p.click("#tabs button[data-tab=audit]"); p.wait_for_timeout(1500)

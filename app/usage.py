@@ -95,7 +95,7 @@ def summary(days: int = 30, limit: int = 50) -> dict:
     tagged_today = db.one("SELECT COALESCE(SUM(units),0) AS u FROM job_usage WHERE resource='youtube' AND created_at >= ?",
                           (_quota_day_start(),))["u"]
     return {"days": days,
-            "youtube": {"quota_day": db.quota_day(), "used": today_units, "limit": int(settings.get("youtube.daily_quota", 10000)),
+            "youtube": {"quota_day": db.quota_day(), "reset_at": quota_reset_at(), "used": today_units, "limit": int(settings.get("youtube.daily_quota", 10000)),
                         "remaining": db.quota_remaining(), "by_jobs": tagged_today, "outside_jobs": max(0, today_units - tagged_today)},
             "llm": {"model": settings.get("llm.model", ""), "last24h": {k: last24[k] for k in ("tokens", "llm_calls", "llm_seconds")}},
             "period": period, "by_kind": by_kind, "jobs": jobs}
@@ -109,3 +109,15 @@ def _quota_day_start() -> str:
         return pt.astimezone(db.now_utc().tzinfo).isoformat()
     except Exception:  # noqa: BLE001
         return (db.now_utc() - timedelta(hours=24)).isoformat()
+
+
+def quota_reset_at() -> str:
+    """UTC time of the next midnight Pacific Time, when YouTube resets the daily quota."""
+    try:
+        from zoneinfo import ZoneInfo
+        pt = db.now_utc().astimezone(ZoneInfo("America/Los_Angeles"))
+        nxt = (pt + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return nxt.astimezone(db.now_utc().tzinfo).isoformat()
+    except Exception:  # noqa: BLE001
+        return (db.now_utc() + timedelta(hours=24)).isoformat()
+

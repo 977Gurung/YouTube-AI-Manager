@@ -140,6 +140,42 @@ spoken numbers as stats, warning sentences as alerts.
 Per channel: `story: false`, or override any setting, e.g. `story: {types: [title, stat, alert], short_every_sec: 15}`.
 Each video folder gets `beats.json` with what was shown and when.
 
+
+### Looks, fonts and extra beat types (v1.5)
+Every beat type has several looks, and a video rotates through them so no two beats look the same:
+
+| Type | Looks |
+|---|---|
+| `title` | `trailer` (blur-in, sweep, letterbox) · `slam` (kinetic words slam in, alternating colours) · `decode` (hacker scramble into the text, HUD lines, cursor) · `marker` (highlighter bars wipe behind the words) · `split` (two halves slide together) |
+| `stat` | `counter` (counts up) · `bar` (counter plus a progress bar, for percentages) |
+| `quote` | `card` · `editorial` (serif italic, words appear with the voice) |
+| `alert` | `banner` (red warning) · `terminal` (a `security.log` window typing the warning) |
+| `keyword` | 1–2 punchy words: outline fills in with pulse rings |
+| `list` | numbered steps appearing one by one |
+| `versus` | A vs B with a VS badge |
+| `lower_third` | source / place / tool name in a bar at the bottom |
+
+Fonts (downloaded by `./ytm.sh fetch-fonts`, also during install and upgrade): Anton, Bebas Neue, Archivo Black,
+DM Serif Display, Space Mono, Russo One, Bungee, Permanent Marker. A missing font falls back to Anton.
+`theme` picks which looks are used: `auto` (all), `cinematic`, `tech`, `bold`, `editorial`, `classic` (only the
+original looks); `styles: {title: [slam, decode]}` picks them per type. Lists, versus and lower thirds are only shown
+when their words were actually spoken.
+
+**Branding** (`video.story.branding`): a progress bar along the top of Shorts, the channel name early in long
+videos, and an animated SUBSCRIBE button at the end (beats keep clear of it).
+
+## Pictures: colour looks, transitions and people (v1.5)
+- `video.look` (or `look:` per channel): colour grade of the pictures only - `cinematic` (teal and orange, vignette,
+  fine grain), `tech` (cool blue), `vibrant`, `warm`, `noir`, `clean`, `none`.
+- `video.transitions` (or per channel): `auto` mixes dissolves, slides and zooms (Shorts) or mostly dissolves (long);
+  `cut` = hard cuts as before, or one name (`dissolve`, `fade`, `smoothleft`, ...). `transition_sec` sets the length.
+  Cuts stay exactly where the narration needs them.
+- `ai_images.people` (or `people:` per channel): `often`, `some` (default), `rare`, `never` - how many AI pictures
+  show people. `people_context` describes them (e.g. "Abu Dhabi and Dubai, Emirati and expat professionals").
+- `host_character:` per channel adds a recurring host to the shots where the narration talks to the viewer; host
+  shots use one fixed seed per channel so the look stays close between videos (AI images are never identical).
+  People are always fictional; no celebrities or real named people.
+
 ## Audit log
 `audit.retention_days` (30): how long the Audit tab keeps records; older ones are deleted automatically.
 `audit.session_minutes` (30): one "Signed in" record per device and IP address per this many minutes (the dashboard

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import gc
 import hashlib
+import re
 import logging
 import os
 import time
@@ -85,6 +86,50 @@ def download() -> dict:
 
 
 # --------------------------------------------------------------------------- prompts
+PEOPLE = {   # v1.5: how often people appear in the AI pictures (channel `people:`)
+    "often": "Most prompts show people in the scene",
+    "some": "About half of the prompts show people in the scene",
+    "rare": "Only a few prompts show people; most show objects, places and screens",
+    "never": "",
+}
+PEOPLE_WORDS = re.compile(r"\b(person|people|man|woman|men|women|girl|boy|student|engineer|analyst|developer|host|presenter|"
+                          r"worker|employee|customer|user|family|child|teen|professional|hacker|officer|he|she|they)\b", re.I)
+REALISM = "realistic person, natural expression, natural skin texture, detailed eyes, well-formed hands"
+
+
+def people_rules(cfg: dict) -> str:
+    mode = str(cfg.get("people") or _cfg("people", "some")).lower()
+    if mode not in PEOPLE:
+        mode = "some"
+    if mode == "never":
+        return "- Show no people: objects, places, devices and screens only."
+    ctx = cfg.get("people_context") or _cfg("people_context", "")
+    host = cfg.get("host_character") or ""
+    rule = (f"- {PEOPLE[mode]}: believable everyday people reacting, working, using a phone or laptop, explaining, "
+            f"in settings that fit the story{' (' + ctx + ')' if ctx else ''}. Fictional people only; medium or close shots; "
+            f"show hands simply (holding, typing) or out of frame.")
+    if host:
+        rule += ('\n- When the narration speaks to the viewer directly (the hook, advice, the ending), show the channel host: '
+                 'write the word HOST where the host appears, e.g. "HOST looking at a phone in a modern office".')
+    return rule
+
+
+def with_people(prompt: str, cfg: dict) -> tuple[str, bool]:
+    """Replace HOST with the host description; add realism words to prompts that show people. (prompt, is_host)"""
+    host = (cfg.get("host_character") or "").strip()
+    is_host = bool(host) and "HOST" in prompt
+    if is_host:
+        prompt = prompt.replace("HOST", host)
+    if is_host or PEOPLE_WORDS.search(prompt):
+        prompt = f"{prompt}, {REALISM}"
+    return prompt, is_host
+
+
+def host_seed(channel_slug: str) -> int:
+    """One seed per channel for host shots - with the same description it keeps the host's look closer from video to video."""
+    return int(hashlib.sha1(f"host:{channel_slug}".encode()).hexdigest()[:8], 16)
+
+
 def build_prompts(sections: list[dict], counts: list[int], channel: dict, cfg: dict) -> list[list[str]]:
     """One prompt per image. The local LLM turns each section's narration + visual hint into
     concrete scene descriptions; if that fails, fall back to visual words + channel style."""
@@ -107,6 +152,7 @@ Rules for every prompt:
 - One concrete, visual scene in 15-30 words: subject, setting, lighting, camera angle.
 - Must match what the narration says at that moment; consecutive prompts in a section show different shots.
 - No words, letters, signs, logos, brand names, celebrities or real named people. No gore or nudity.
+{people_rules(cfg)}
 - End every prompt with: "{style}"
 
 Sections:
